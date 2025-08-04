@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>UK Student Visa Interview Practice</title>
+<style>
+  body { font-family: Arial, sans-serif; padding: 30px; background: #f4f4f4; max-width: 900px; margin: auto; }
+  h1 { color: #333; }
+  textarea { width: 100%; height: 100px; font-size: 16px; margin-top: 10px; resize: none; }
+  button { margin: 10px 5px; padding: 10px 20px; font-size: 16px; cursor: pointer; }
+  #videoFeed { border: 2px solid #333; margin-top: 10px; width: 320px; height: 240px; background: black; }
+  #countdown { font-weight: bold; color: red; font-size: 18px; margin-top: 10px; }
+  #feedback, #summary { background: #fff; padding: 15px; border-left: 4px solid #ccc; margin-top: 15px; white-space: pre-wrap; }
+  #buttons, #micButtons { margin-top: 15px; }
+  #micButtons button { margin-left: 0; }
+</style>
+</head>
+<body>
+
+<h1>UK Student Visa Interview Practice</h1>
+
+<video id="videoFeed" autoplay muted playsinline></video><br>
+
+<div id="buttons">
+  <button onclick="toggleFullscreen()">Toggle Fullscreen</button>
+  <button id="startBtn" onclick="startInterview()">🎬 Start Interview</button>
+  <button id="stopBtn" onclick="stopInterview()" disabled>🛑 Stop Interview</button>
+  <button id="exportBtn" onclick="exportToExcel()" style="display:none;">💾 Export Results to Excel</button>
+  <button id="downloadBtn" onclick="downloadVideo()" style="display:none;">⬇️ Download Interview Video</button>
+</div>
+
+<div id="micButtons" style="margin-top:10px;">
+  <button id="startMicBtn" onclick="startRecognition()" disabled>🎤 Start Mic</button>
+  <button id="stopMicBtn" onclick="stopRecognition()" disabled>🔇 Stop Mic</button>
+</div>
+
+<p id="question" style="font-weight:bold; margin-top:20px;">Click "Start Interview" to begin.</p>
+<p id="countdown"></p>
+<textarea id="transcript" placeholder="Your spoken answer will appear here..." readonly></textarea>
+
+<div id="feedback"></div>
+<div id="summary"></div>
+
+<!-- SheetJS for Excel export -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<script>
+  const questions = [
+    "Tell me about yourself.",
+    "What is your highest educational qualification?",
+    "Why did you choose Wrexham University for your MSc in International Business Management?",
+    "What are your strengths and weaknesses?",
+    "Why are you interested in international business management?",
+    "Do you have any relevant work experience?",
+    "What are your expectations from this program?",
+    "What are your career goals after completing the program?",
+    "What are your thoughts on the current trends in international business?",
+    "How do you plan to use your learning in a practical setting?",
+    "Why did you choose the UK as your study destination?",
+    "What do you know about Wrexham and its surrounding area?",
+    "Do you have any relatives or friends in the UK?",
+    "How will you fund your studies and living expenses?",
+    "Do you have a UKVI-approved English language test?",
+    "Have you applied for a UK student visa before?",
+    "What are your hobbies and interests outside of academics?",
+    "What are the other British Universities that you considered and why do you find those universities less attractive than the one you chose?",
+    "Do you plan to work in the UK?",
+    "Have you booked your accommodation in the UK?"
+  ];
+
+  let currentQuestionIndex = 0;
+  let timerInterval = null;
+  let timeLeft = 60; // 60 seconds per question
+  let mediaRecorder = null;
+  let mediaStream = null;
+  let recordedChunks = [];
+  let answers = [];
+  let evaluationResults = [];
+
+  let recog = null;  // SpeechRecognition instance
+  let isInterviewActive = false;
+  let askedIndices = new Set();
+
+  const video = document.getElementById('videoFeed');
+  const questionEl = document.getElementById('question');
+  const countdownEl = document.getElementById('countdown');
+  const transcriptEl = document.getElementById('transcript');
+  const feedbackEl = document.getElementById('feedback');
+  const summaryEl = document.getElementById('summary');
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const exportBtn = document.getElementById('exportBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const startMicBtn = document.getElementById('startMicBtn');
+  const stopMicBtn = document.getElementById('stopMicBtn');
+
+  async function startInterview() {
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    exportBtn.style.display = 'none';
+    downloadBtn.style.display = 'none';
+    feedbackEl.innerText = "";
+    summaryEl.innerText = "";
+    transcriptEl.value = "";
+    answers = [];
+    evaluationResults = [];
+    recordedChunks = [];
+    askedIndices.clear();
+    isInterviewActive = true;
+
+    try {
+      // Ask for camera and mic permissions once
+      mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      video.srcObject = mediaStream;
+
+      // Start recording video/audio
+      mediaRecorder = new MediaRecorder(mediaStream);
+      mediaRecorder.ondataavailable = e => {
+        if (e.data.size > 0) recordedChunks.push(e.data);
+      };
+      mediaRecorder.onstop = () => {
+        downloadBtn.style.display = 'inline-block';
+      };
+      mediaRecorder.start();
+
+      nextRandomQuestion();
+
+      // Enable mic start button
+      startMicBtn.disabled = false;
+      stopMicBtn.disabled = true;
+      transcriptEl.value = "";
+      feedbackEl.innerText = "";
+    } catch (err) {
+      alert("Camera and microphone access is required to start the interview.\n" + err.message);
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      isInterviewActive = false;
+    }
+  }
+
+  function nextRandomQuestion() {
+    if (askedIndices.size === questions.length) {
+      // All questions asked - end interview
+      stopInterview();
+      return;
+    }
+    // Pick random index that has not been asked yet
+    let idx;
+    do {
+      idx = Math.floor(Math.random() * questions.length);
+    } while (askedIndices.has(idx));
+    askedIndices.add(idx);
+    currentQuestionIndex = idx;
+
+    transcriptEl.value = "";
+    feedbackEl.innerText = "";
+    timeLeft = 70;
+    questionEl.innerText = `Q${askedIndices.size}: ${questions[idx]}`;
+    countdownEl.innerText = `Time left: ${timeLeft}s`;
+
+    // Save previous answer if any
+    if (answers.length > 0 && answers.length < askedIndices.size) {
+      // Store the last question's answer if transcript not empty
+      if (answers.length === askedIndices.size - 1) {
+        answers[answers.length - 1] = transcriptEl.value.trim();
+      }
+    }
+    
+    // Start countdown timer for this question
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+      timeLeft--;
+      countdownEl.innerText = `Time left: ${timeLeft}s`;
+      if (timeLeft <= 0) {
+        // Save answer
+        answers[askedIndices.size - 1] = transcriptEl.value.trim() || "";
+        clearInterval(timerInterval);
+        // Auto-forward to next question
+        nextRandomQuestion();
+      }
+    }, 1000);
+  }
+
+  function startRecognition() {
+    if (!isInterviewActive) {
+      alert("Please start the interview first.");
+      return;
+    }
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+      alert("Speech Recognition not supported in this browser. Please use Chrome.");
+      return;
+    }
+    if (recog) {
+      alert("Speech recognition already running.");
+      return;
+    }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recog = new SpeechRecognition();
+    recog.lang = 'en-GB';
+    recog.interimResults = true;
+    recog.maxAlternatives = 1;
+    recog.continuous = true;
+
+    recog.onresult = event => {
+      let transcript = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      transcriptEl.value = transcript.trim();
+    };
+
+    recog.onerror = event => {
+      console.error("Speech recognition error:", event.error);
+      if (event.error === 'not-allowed') {
+        alert("Microphone access denied.");
+      }
+    };
+
+    recog.onend = () => {
+      // Auto restart to keep mic always listening unless stopped manually
+      if (recog) {
+        recog.start();
+      }
+    };
+
+    recog.start();
+    startMicBtn.disabled = true;
+    stopMicBtn.disabled = false;
+  }
+
+  function stopRecognition() {
+    if (recog) {
+      const recognitionToStop = recog;
+      recog = null;
+      recognitionToStop.onend = null; // prevent auto-restart
+      recognitionToStop.stop();
+      startMicBtn.disabled = false;
+      stopMicBtn.disabled = true;
+    }
+  }
+
+  function stopInterview() {
+    clearInterval(timerInterval);
+    stopRecognition();
+
+    if (isInterviewActive) {
+      // Save current answer
+      if (askedIndices.size > 0) {
+        answers[askedIndices.size - 1] = transcriptEl.value.trim() || "";
+      }
+    }
+
+    isInterviewActive = false;
+
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+    }
+
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(track => track.stop());
+      video.srcObject = null;
+      mediaStream = null;
+    }
+
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    exportBtn.style.display = 'inline-block';
+    startMicBtn.disabled = true;
+    stopMicBtn.disabled = true;
+
+    countdownEl.innerText = "";
+    questionEl.innerText = "✅ Interview completed.";
+
+    evaluateAllAnswers();
+  }
+
+  function evaluateAllAnswers() {
+    let totalScore = 0;
+    evaluationResults = [];
+
+    for (let i = 0; i < askedIndices.size; i++) {
+      const answer = answers[i] || "";
+      const evalResult = evaluateAnswer(answer);
+      evaluationResults.push({
+        question: questions[[...askedIndices][i]],
+        answer,
+        score: evalResult.score,
+        suggestions: evalResult.suggestions
+      });
+      totalScore += evalResult.score;
+    }
+
+    const averageScore = (totalScore / askedIndices.size).toFixed(1);
+
+    let summaryText = `🎓 Interview Evaluation Complete\n\nOverall score: ${averageScore} / 100\n\n`;
+    evaluationResults.forEach((r,i) => {
+      summaryText += `Q${i+1}: ${r.question}\nScore: ${r.score} / 100\nSuggestions:\n${r.suggestions}\n\n`;
+    });
+    summaryEl.innerText = summaryText;
+  }
+
+  function evaluateAnswer(text) {
+    let score = 100;
+    let suggestions = "";
+
+    if (text.length < 50) {
+      score -= 30;
+      suggestions += "- Try to give longer answers with 3–4 sentences.\n";
+    }
+    if (!/[.?!]$/.test(text.trim())) {
+      score -= 10;
+      suggestions += "- Try to end your answer with a proper full stop or question mark.\n";
+    }
+    const keywords = ["university", "course", "study", "learn", "business", "visa", "ukvi", "fund", "work"];
+    const textLower = text.toLowerCase();
+    if (!keywords.some(k => textLower.includes(k))) {
+      score -= 20;
+      suggestions += "- Include more relevant keywords related to your studies and plans.\n";
+    }
+    if (text.length > 300) {
+      score -= 5;
+      suggestions += "- Avoid overly long answers; try to be concise and clear.\n";
+    }
+
+    if (!suggestions) suggestions = "- Good answer! You may add more detail to improve.";
+
+    if (score < 0) score = 0;
+    if (score > 100) score = 100;
+
+    return { score, suggestions };
+  }
+
+  function exportToExcel() {
+    if (!evaluationResults.length) {
+      alert("Please finish the interview first.");
+      return;
+    }
+    const data = evaluationResults.map((r) => ({
+      Question: r.question,
+      Answer: r.answer,
+      Score: r.score,
+      Suggestions: r.suggestions
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(data);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Interview Results");
+    XLSX.writeFile(workbook, "Interview_Results.xlsx");
+  }
+
+  function downloadVideo() {
+    if (recordedChunks.length === 0) {
+      alert("No video recorded.");
+      return;
+    }
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = url;
+    a.download = 'Interview_Record.webm';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 100);
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen();
+    } else {
+      document.exitFullscreen();
+    }
+  }
+</script>
+
+</body>
+</html>
